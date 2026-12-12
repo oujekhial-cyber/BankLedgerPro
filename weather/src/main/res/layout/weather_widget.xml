@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:layout_margin="4dp" android:padding="16dp" android:orientation="vertical"
+    android:background="@drawable/widget_dark" android:layoutDirection="ltr">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextClock android:id="@+id/clock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#FFFFFFFF" android:textSize="38sp" android:fontFamily="sans-serif-light" android:format24Hour="HH:mm" android:format12Hour="h:mm a" android:includeFontPadding="false" />
+            <TextView android:id="@+id/date_jalali" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFE6F1FA" android:textSize="13sp" android:maxLines="1" />
+            <TextView android:id="@+id/date_gregorian" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFB4C7D7" android:textSize="11sp" android:maxLines="1" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center" android:orientation="vertical">
+            <TextView android:id="@+id/weather_icon" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="34sp" />
+            <TextView android:id="@+id/temperature" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#FFFFFFFF" android:textSize="20sp" />
+            <TextView android:id="@+id/weather_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#FFD4E5F0" android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="برای تماشای هوا لمس کنید  ·  نمایشی" android:textColor="#FF9FB7CB" android:textSize="10sp" android:gravity="right" android:maxLines="1" />
+</LinearLayout>
