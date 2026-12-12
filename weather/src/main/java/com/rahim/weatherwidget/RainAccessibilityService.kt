@@ -23,7 +23,7 @@ import kotlin.random.Random
 class RainAccessibilityService : AccessibilityService() {
     companion object { var instance: RainAccessibilityService? = null; private set }
     private val handler = Handler(Looper.getMainLooper())
-    private var overlay: RainOverlay? = null
+    private var overlay: WeatherOverlay? = null
     private val windowManager by lazy { getSystemService(Context.WINDOW_SERVICE) as WindowManager }
     private fun homePackage(): String? = packageManager.resolveActivity(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
@@ -38,20 +38,34 @@ class RainAccessibilityService : AccessibilityService() {
     override fun onInterrupt() { removeOverlay() }
     override fun onDestroy() { handler.removeCallbacksAndMessages(null); removeOverlay(); if (instance === this) instance = null; super.onDestroy() }
 
-    fun playWhenHome(attempt: Int = 0) {
+    fun playWhenHome(widgetBounds: Rect?, weather: Weather, attempt: Int = 0) {
         val home = homePackage()
         val root = rootInActiveWindow
         if (root == null || home == null || root.packageName?.toString() != home) {
             root?.recycle()
-            if (attempt < 6) handler.postDelayed({ playWhenHome(attempt + 1) }, 150)
+            if (attempt < 6) handler.postDelayed({ playWhenHome(widgetBounds, weather, attempt + 1) }, 150)
             return
         }
         val metrics = resources.displayMetrics
         val targets = mutableListOf<Rect>()
-        collectBounds(root, targets, metrics.widthPixels, metrics.heightPixels, 0)
+        // The launcher supplies the actual clicked view bounds on most devices.
+        if (widgetBounds != null && widgetBounds.width() > 20 && widgetBounds.height() > 20 &&
+            widgetBounds.left >= 0 && widgetBounds.top >= 0 && widgetBounds.right <= metrics.widthPixels && widgetBounds.bottom <= metrics.heightPixels) {
+            targets.add(Rect(widgetBounds))
+        } else {
+            collectBounds(root, targets, metrics.widthPixels, metrics.heightPixels, 0)
+            // Do not guess which widget was tapped when multiple matches are exposed.
+            if (targets.size != 1) targets.clear()
+        }
         root.recycle()
         removeOverlay()
-        val scene = RainOverlay(this, targets) { removeOverlay() }
+        val scene = when (weather) {
+            Weather.SNOWY -> SnowOverlay(this, targets) { removeOverlay() }
+            Weather.CLOUDY -> StormOverlay(this) { removeOverlay() }
+            Weather.FOGGY -> FogOverlay(this) { removeOverlay() }
+            Weather.SUNNY -> SunOverlay(this) { removeOverlay() }
+            Weather.RAINY -> RainOverlay(this, targets) { removeOverlay() }
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -64,8 +78,8 @@ class RainAccessibilityService : AccessibilityService() {
     private fun collectBounds(node: AccessibilityNodeInfo, out: MutableList<Rect>, width: Int, height: Int, depth: Int) {
         if (depth > 30 || out.size >= 150) return
         val rect = Rect(); node.getBoundsInScreen(rect)
-        if (node.isVisibleToUser && (node.isClickable || node.isLongClickable) &&
-            rect.width() > 20 && rect.height() > 20 && rect.width() < width * .9f && rect.height() < height * .7f &&
+        if (node.isVisibleToUser && node.contentDescription?.toString() == getString(R.string.widget_accessibility_label) &&
+            rect.width() > 20 && rect.height() > 20 && rect.width() <= width && rect.height() < height &&
             rect.bottom > 0 && rect.top < height && out.none { it == rect }) out.add(rect)
         for (i in 0 until min(node.childCount, 100)) {
             val child = node.getChild(i) ?: continue
@@ -81,7 +95,12 @@ class RainAccessibilityService : AccessibilityService() {
     }
 }
 
-private class RainOverlay(context: Context, private val bounds: List<Rect>, private val finish: () -> Unit) : View(context) {
+private abstract class WeatherOverlay(context: Context) : View(context) {
+    protected var stopped = false
+    fun stop() { stopped = true }
+}
+
+private class RainOverlay(context: Context, private val bounds: List<Rect>, private val finish: () -> Unit) : WeatherOverlay(context) {
     private data class Drop(var x: Float, var y: Float, var speed: Float, var length: Float, var alpha: Int)
     private data class Splash(val x: Float, val y: Float, val started: Long, val size: Float)
     private val random = Random(SystemClock.uptimeMillis())
@@ -91,47 +110,52 @@ private class RainOverlay(context: Context, private val bounds: List<Rect>, priv
     private val location = IntArray(2)
     private var started = 0L
     private var previous = 0L
-    private var stopped = false
-    private var fallback: List<Rect> = emptyList()
     private val density = resources.displayMetrics.density
-    fun stop() { stopped = true }
     private fun reset(d: Drop, initial: Boolean = false) {
-        d.x = random.nextFloat() * width
+        d.x = random.nextFloat() * (width + height * .18f) - height * .18f
         d.y = if (initial) random.nextFloat() * height else -random.nextFloat() * height * .25f - 20f
         d.speed = (400f + random.nextFloat() * 650f) * density
-        d.length = (8f + random.nextFloat() * 14f) * density
-        d.alpha = 70 + random.nextInt(100)
+        d.length = (15f + random.nextFloat() * 18f) * density
+        d.alpha = 155 + random.nextInt(91)
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (stopped || width == 0 || height == 0) return
         val now = SystemClock.uptimeMillis()
-        if (started == 0L) { started = now; previous = now; repeat(75) { drops.add(Drop(0f, 0f, 0f, 0f, 0).also { reset(it, true) }) } }
+        if (started == 0L) { started = now; previous = now; repeat(145) { drops.add(Drop(0f, 0f, 0f, 0f, 0).also { reset(it, true) }) } }
         val elapsed = now - started
         if (elapsed >= 4500) { finish(); return }
         val dt = min((now - previous) / 1000f, .05f); previous = now
         val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
         getLocationOnScreen(location)
-        if (bounds.isEmpty() && fallback.isEmpty()) fallback = fallbackBounds()
-        val targets = if (bounds.isEmpty()) fallback else bounds
         paint.strokeCap = Paint.Cap.ROUND
         for (drop in drops) {
+            val oldX = drop.x
             val oldY = drop.y
             val nextY = oldY + drop.speed * dt
-            // Only the first surface crossed in this frame receives the impact.
-            var hitY = Float.POSITIVE_INFINITY
-            for (r in targets) {
-                val left = r.left - location[0]; val right = r.right - location[0]
+            val nextX = oldX + (nextY - oldY) * .16f
+            var hitY = height.toFloat() - 2f * density // The bottom edge acts as the ground.
+            for (r in bounds) {
                 val top = (r.top - location[1]).toFloat()
-                if (drop.x >= left && drop.x <= right && oldY <= top && nextY >= top && top < hitY) hitY = top
+                if (oldY <= top && nextY >= top) {
+                    val fraction = (top - oldY) / (nextY - oldY)
+                    val crossingX = oldX + (nextX - oldX) * fraction
+                    if (crossingX >= r.left - location[0] && crossingX <= r.right - location[0] && top < hitY) hitY = top
+                }
             }
-            if (hitY.isFinite()) {
-                if (splashes.size < 100) splashes.add(Splash(drop.x, hitY, now, (2f + random.nextFloat() * 3f) * density))
+            if (oldY <= hitY && nextY >= hitY) {
+                val fraction = (hitY - oldY) / (nextY - oldY)
+                val hitX = oldX + (nextX - oldX) * fraction
+                if (hitX in 0f..width.toFloat() && splashes.size < 180) splashes.add(Splash(hitX, hitY, now, (3f + random.nextFloat() * 4f) * density))
                 reset(drop)
-            } else if (nextY > height + drop.length) reset(drop) else drop.y = nextY
-            paint.color = Color.argb((drop.alpha * fade).toInt(), 220, 241, 255)
-            paint.strokeWidth = max(1f, density * .65f)
-            canvas.drawLine(drop.x, drop.y - drop.length, drop.x - drop.length * .08f, drop.y, paint)
+            } else if (nextY > height || nextX > width + drop.length) reset(drop) else { drop.x = nextX; drop.y = nextY }
+            // A soft dark edge makes bright rain visible on pale wallpapers too.
+            paint.strokeWidth = max(2f, density * 2f)
+            paint.color = Color.argb((100 * fade).toInt(), 19, 40, 53)
+            canvas.drawLine(drop.x - drop.length * .16f, drop.y - drop.length, drop.x, drop.y, paint)
+            paint.color = Color.argb((drop.alpha * fade).toInt(), 226, 247, 255)
+            paint.strokeWidth = max(1.5f, density * 1.1f)
+            canvas.drawLine(drop.x - drop.length * .16f, drop.y - drop.length, drop.x, drop.y, paint)
         }
         val iterator = splashes.iterator()
         while (iterator.hasNext()) {
@@ -146,9 +170,209 @@ private class RainOverlay(context: Context, private val bounds: List<Rect>, priv
         }
         postInvalidateOnAnimation()
     }
-    private fun fallbackBounds(): List<Rect> {
-        // Launcher did not expose its children: approximate a conventional 4-column grid.
-        val cellW = width / 4; val cellH = height / 6
-        return (1..5).flatMap { row -> (0..3).map { col -> Rect(col * cellW + cellW / 5, row * cellH, (col + 1) * cellW - cellW / 5, row * cellH + 1) } }
+}
+
+/** Snow rests only on the selected widget and on the bottom of the screen. */
+private class SnowOverlay(context: Context, private val bounds: List<Rect>, private val finish: () -> Unit) : WeatherOverlay(context) {
+    private data class Flake(var x: Float, var y: Float, var speed: Float, var radius: Float, var phase: Float, var alpha: Int)
+    private data class Settled(val x: Float, val y: Float, val radius: Float)
+    private val random = Random(SystemClock.uptimeMillis())
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val flakes = mutableListOf<Flake>()
+    private val settled = mutableListOf<Settled>()
+    private val location = IntArray(2)
+    private val density = resources.displayMetrics.density
+    private var started = 0L
+    private var previous = 0L
+
+    private fun reset(flake: Flake, initial: Boolean = false) {
+        flake.x = random.nextFloat() * (width + 40f * density) - 20f * density
+        flake.y = if (initial) random.nextFloat() * height else -random.nextFloat() * height * .25f - 5f * density
+        flake.speed = (55f + random.nextFloat() * 115f) * density
+        flake.radius = (1.3f + random.nextFloat() * 2.5f) * density
+        flake.phase = random.nextFloat() * 6.28f
+        flake.alpha = 175 + random.nextInt(76)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (stopped || width == 0 || height == 0) return
+        val now = SystemClock.uptimeMillis()
+        if (started == 0L) {
+            started = now; previous = now
+            repeat(150) { flakes.add(Flake(0f, 0f, 0f, 0f, 0f, 0).also { reset(it, true) }) }
+        }
+        val elapsed = now - started
+        if (elapsed >= 4500) { finish(); return }
+        val dt = min((now - previous) / 1000f, .05f)
+        previous = now
+        val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
+        val time = elapsed / 1000f
+        getLocationOnScreen(location)
+        for (flake in flakes) {
+            val oldX = flake.x; val oldY = flake.y
+            val nextY = oldY + flake.speed * dt
+            val nextX = oldX + (flake.speed * .12f + kotlin.math.sin(time * 2f + flake.phase) * 18f * density) * dt
+            var hitY = height.toFloat() - 2f * density
+            for (r in bounds) {
+                val top = (r.top - location[1]).toFloat()
+                if (oldY <= top && nextY >= top) {
+                    val fraction = (top - oldY) / (nextY - oldY)
+                    val crossingX = oldX + (nextX - oldX) * fraction
+                    if (crossingX >= r.left - location[0] && crossingX <= r.right - location[0] && top < hitY) hitY = top
+                }
+            }
+            if (oldY <= hitY && nextY >= hitY) {
+                val fraction = (hitY - oldY) / (nextY - oldY)
+                val hitX = oldX + (nextX - oldX) * fraction
+                if (hitX in 0f..width.toFloat() && settled.size < 350) settled.add(Settled(hitX, hitY, flake.radius))
+                reset(flake)
+            } else if (nextY > height || nextX > width + 30f * density) reset(flake)
+            else { flake.x = nextX; flake.y = nextY }
+            // Dark halo keeps the flakes visible against pale wallpapers.
+            paint.color = Color.argb((90 * fade).toInt(), 25, 46, 65)
+            canvas.drawCircle(flake.x, flake.y, flake.radius + density, paint)
+            paint.color = Color.argb((flake.alpha * fade).toInt(), 244, 251, 255)
+            canvas.drawCircle(flake.x, flake.y, flake.radius, paint)
+        }
+        // Deposited flakes remain visible until the one-shot animation fades away.
+        for (flake in settled) {
+            paint.color = Color.argb((105 * fade).toInt(), 47, 72, 92)
+            canvas.drawOval(flake.x - flake.radius * 1.8f, flake.y - flake.radius * 1.4f, flake.x + flake.radius * 1.8f, flake.y + density, paint)
+            paint.color = Color.argb((225 * fade).toInt(), 240, 249, 255)
+            canvas.drawOval(flake.x - flake.radius * 1.6f, flake.y - flake.radius * 1.4f, flake.x + flake.radius * 1.6f, flake.y, paint)
+        }
+        postInvalidateOnAnimation()
+    }
+}
+
+/** Short, irregular flashes illuminate branching lightning and low storm clouds. */
+private class StormOverlay(context: Context, private val finish: () -> Unit) : WeatherOverlay(context) {
+    private data class Point(val x: Float, val y: Float)
+    private data class Bolt(val main: android.graphics.Path, val branches: List<android.graphics.Path>)
+    private val density = resources.displayMetrics.density
+    private val random = Random(SystemClock.uptimeMillis())
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bolts = mutableListOf<Bolt>()
+    private var started = 0L
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+        bolts.clear()
+        bolts.add(makeBolt(w * .49f, h * .17f, w * .38f, h * .79f))
+        bolts.add(makeBolt(w * .68f, h * .16f, w * .75f, h * .70f))
+    }
+    // Midpoint displacement produces a jagged, continuous channel rather than crossing straight lines.
+    private fun fractal(a: Point, b: Point, roughness: Float, depth: Int, output: MutableList<Point>) {
+        if (depth == 0) { output.add(b); return }
+        val mid = Point((a.x + b.x) * .5f + (random.nextFloat() - .5f) * roughness,
+            (a.y + b.y) * .5f + (random.nextFloat() - .5f) * roughness * .12f)
+        fractal(a, mid, roughness * .53f, depth - 1, output)
+        fractal(mid, b, roughness * .53f, depth - 1, output)
+    }
+    private fun path(points: List<Point>): android.graphics.Path = android.graphics.Path().apply {
+        moveTo(points.first().x, points.first().y)
+        for (p in points.drop(1)) lineTo(p.x, p.y)
+    }
+    private fun makeBolt(x1: Float, y1: Float, x2: Float, y2: Float): Bolt {
+        val points = mutableListOf(Point(x1, y1))
+        fractal(points.first(), Point(x2, y2), width * .24f, 6, points)
+        val branches = mutableListOf<android.graphics.Path>()
+        for (index in listOf(9, 17, 26, 35, 43, 51)) {
+            val start = points[index]
+            val direction = if (index % 2 == 0) 1 else -1
+            val end = Point(start.x + direction * width * (.08f + random.nextFloat() * .13f),
+                min(height * .90f, start.y + height * (.08f + random.nextFloat() * .18f)))
+            val branch = mutableListOf(start)
+            fractal(start, end, width * .09f, 4, branch)
+            branches.add(path(branch))
+        }
+        return Bolt(path(points), branches)
+    }
+    private fun flash(t: Float, at: Float, duration: Float): Float {
+        val u = (t - at) / duration
+        return if (u in 0f..1f) kotlin.math.sin(u * kotlin.math.PI.toFloat()) else 0f
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (stopped || width == 0 || height == 0) return
+        val now = SystemClock.uptimeMillis()
+        if (started == 0L) started = now
+        val elapsed = now - started
+        if (elapsed >= 4500) { finish(); return }
+        val t = elapsed / 1000f
+        val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
+        // Uneven double strokes, each only a fraction of a second, like real lightning return strokes.
+        val first = max(flash(t, .85f, .11f), max(flash(t, 1.02f, .075f) * .75f, flash(t, 1.17f, .16f) * .45f))
+        val second = max(flash(t, 2.65f, .09f) * .75f, max(flash(t, 2.79f, .13f), flash(t, 3.03f, .09f) * .5f))
+        val illumination = max(first, second) * fade
+        canvas.drawColor(Color.argb((55 * fade).toInt(), 9, 17, 33))
+        canvas.drawColor(Color.argb((110 * illumination).toInt(), 202, 225, 255))
+
+        // Soft, overlapping cloud puffs remain confined to the upper portion of the screen.
+        paint.style = Paint.Style.FILL
+        for (i in 0 until 9) {
+            val radius = width * (.22f + (i % 3) * .035f)
+            val x = ((i * width * .21f + t * (4 + i % 3) * density) % (width + radius * 2)) - radius
+            val y = height * (.035f + (i % 3) * .045f)
+            val shade = (55 + 65 * illumination).toInt().coerceIn(0, 255)
+            paint.shader = android.graphics.RadialGradient(x, y, radius,
+                intArrayOf(Color.argb((155 * fade).toInt(), shade, shade + 8, shade + 18), Color.TRANSPARENT),
+                null, android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawCircle(x, y, radius, paint)
+        }
+        paint.shader = null
+        if (bolts.size >= 2) {
+            if (first > 0f) drawBolt(canvas, bolts[0], first * fade)
+            if (second > 0f) drawBolt(canvas, bolts[1], second * fade)
+        }
+        postInvalidateOnAnimation()
+    }
+    private fun drawBolt(canvas: Canvas, bolt: Bolt, brightness: Float) {
+        paint.style = Paint.Style.STROKE
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeCap = Paint.Cap.ROUND
+        // Multiple translucent strokes create a wide bloom and a crisp, bright channel.
+        for ((widthDp, alpha) in listOf(18f to 14, 9f to 35, 4f to 95, 1.3f to 245)) {
+            paint.strokeWidth = widthDp * density
+            paint.color = Color.argb((alpha * brightness).toInt().coerceIn(0, 255), 195, 220, 255)
+            canvas.drawPath(bolt.main, paint)
+            paint.strokeWidth *= .55f
+            for (branch in bolt.branches) canvas.drawPath(branch, paint)
+        }
+        paint.style = Paint.Style.FILL
+    }
+}
+
+private class FogOverlay(context: Context, private val finish: () -> Unit) : WeatherOverlay(context) {
+    private val fog = FogRenderer()
+    private var started = 0L
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (stopped || width == 0 || height == 0) return
+        val now = SystemClock.uptimeMillis()
+        if (started == 0L) started = now
+        val elapsed = now - started
+        if (elapsed >= 4500) { finish(); return }
+        val fade = min(1f, min(elapsed / 700f, (4500 - elapsed) / 900f)).coerceAtLeast(0f)
+        fog.draw(canvas, width.toFloat(), height.toFloat(), elapsed / 1000f, fade)
+        postInvalidateOnAnimation()
+    }
+}
+
+private class SunOverlay(context: Context, private val finish: () -> Unit) : WeatherOverlay(context) {
+    private val sun = SunRenderer()
+    private var started = 0L
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (stopped || width == 0 || height == 0) return
+        val now = SystemClock.uptimeMillis()
+        if (started == 0L) started = now
+        val elapsed = now - started
+        if (elapsed >= 4500) { finish(); return }
+        val fade = min(1f, min(elapsed / 700f, (4500 - elapsed) / 900f)).coerceAtLeast(0f)
+        sun.draw(canvas, width.toFloat(), height.toFloat(), elapsed / 1000f, fade)
+        postInvalidateOnAnimation()
     }
 }

@@ -6,7 +6,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 enum class Weather(val label: String, val icon: String, val temperature: Int) {
-    SUNNY("آفتابی", "☀️", 26), CLOUDY("ابری", "☁️", 19), RAINY("بارانی", "🌧️", 14), SNOWY("برفی", "❄️", -2)
+    SUNNY("آفتابی", "☀️", 26), CLOUDY("ابری", "☁️", 19), RAINY("بارانی", "🌧️", 14), SNOWY("برفی", "❄️", -2), FOGGY("مه‌آلود", "🌫️", 11)
 }
 object Settings {
     fun prefs(context: Context) = context.getSharedPreferences("weather_settings", Context.MODE_PRIVATE)

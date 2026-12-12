@@ -8,8 +8,6 @@ import android.graphics.Canvas
 import android.graphics.RectF
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.view.View
 import kotlin.math.*
 import kotlin.random.Random
@@ -18,14 +16,15 @@ class WeatherAnimationActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val weather = runCatching { Weather.valueOf(intent.getStringExtra("weather") ?: "") }.getOrDefault(Settings.weather(this))
-        if (weather == Weather.RAINY && intent.getBooleanExtra("from_widget", false)) {
+        if (intent.getBooleanExtra("from_widget", false)) {
             if (RainAccessibilityService.instance != null) {
+                val widgetBounds = intent.sourceBounds?.let { android.graphics.Rect(it) }
                 finish()
-                android.os.Handler(mainLooper).postDelayed({ RainAccessibilityService.instance?.playWhenHome() }, 350)
+                android.os.Handler(mainLooper).postDelayed({ RainAccessibilityService.instance?.playWhenHome(widgetBounds, weather) }, 350)
             } else {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("فعال‌سازی افکت روی صفحه اصلی")
-                    .setMessage("برای تشخیص محدوده آیکون‌ها و ویجت‌ها، سرویس دسترس‌پذیری «افکت باران صفحه اصلی» را فعال کنید. برنامه فقط هنگام پخش افکت، محدوده‌های صفحه اصلی را می‌خواند و متن یا محتوای آنها را ذخیره یا ارسال نمی‌کند. بعد از فعال‌سازی به صفحه اصلی برگردید و دوباره ویجت را لمس کنید.")
+                    .setMessage("برای نمایش افکت روی صفحه اصلی و تشخیص محدوده ویجت، سرویس دسترس‌پذیری «افکت هوا روی صفحه اصلی» را فعال کنید. برنامه فقط هنگام پخش افکت، محدوده ویجت را می‌خواند و متن یا محتوای آنها را ذخیره یا ارسال نمی‌کند. بعد از فعال‌سازی به صفحه اصلی برگردید و دوباره ویجت را لمس کنید.")
                     .setPositiveButton("تنظیمات دسترس‌پذیری") { _, _ ->
                         startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); finish()
                     }
@@ -40,6 +39,8 @@ class WeatherAnimationActivity : Activity() {
     private data class Particle(val x: Float, val y: Float, val speed: Float, val size: Float, val phase: Float)
     private inner class WeatherScene(val weather: Weather, val done: () -> Unit) : View(this@WeatherAnimationActivity) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fogRenderer = FogRenderer()
+        private val sunRenderer = SunRenderer()
         val start = SystemClock.uptimeMillis()
         private val rainBackground = if (weather == Weather.RAINY) BitmapFactory.decodeResource(resources, R.drawable.rain_scene) else null
         val random = Random(42)
@@ -51,11 +52,12 @@ class WeatherAnimationActivity : Activity() {
             if (t >= 4.5f) { done(); return }
             val fade = min(1f, min(t / .5f, (4.5f - t) / .7f)).coerceAtLeast(0f)
             val w = width.toFloat(); val h = height.toFloat()
-            if (weather != Weather.RAINY) canvas.drawColor(Color.argb((85 * fade).toInt(), 7, 17, 32))
+            if (weather != Weather.RAINY && weather != Weather.FOGGY && weather != Weather.SUNNY) canvas.drawColor(Color.argb((85 * fade).toInt(), 7, 17, 32))
             when (weather) {
-                Weather.SUNNY -> sun(canvas, w, h, t, fade)
+                Weather.SUNNY -> sunRenderer.draw(canvas, w, h, t, fade)
                 Weather.CLOUDY -> clouds(canvas, w, h, t, fade)
                 Weather.RAINY -> rain(canvas, w, h, t, fade)
+                Weather.FOGGY -> fogRenderer.draw(canvas, w, h, t, fade)
                 Weather.SNOWY -> {
                     clouds(canvas, w, h, t, fade)
                     particles.take(110).forEach { p ->
@@ -105,18 +107,6 @@ class WeatherAnimationActivity : Activity() {
                 c.drawOval(x - s, y, x + s, y + s * .7f, paint)
                 c.drawCircle(x - s * .4f, y, s * .48f, paint); c.drawCircle(x + s * .12f, y - s * .17f, s * .65f, paint); c.drawCircle(x + s * .58f, y + s * .03f, s * .4f, paint)
             }
-        }
-        private fun sun(c: Canvas, w: Float, h: Float, t: Float, fade: Float) {
-            val x = w * .5f; val y = h * .32f; val r = w * .16f
-            paint.shader = RadialGradient(x, y, r * 3.4f, intArrayOf(Color.argb((115 * fade).toInt(), 255, 215, 119), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-            c.drawCircle(x, y, r * 3.4f, paint); paint.shader = null
-            paint.color = Color.argb((105 * fade).toInt(), 255, 226, 161); paint.strokeWidth = 3f
-            for (i in 0 until 16) {
-                val a = i * 2 * PI / 16 + t * .09
-                c.drawLine(x + cos(a).toFloat() * r * 1.3f, y + sin(a).toFloat() * r * 1.3f, x + cos(a).toFloat() * r * 2.3f, y + sin(a).toFloat() * r * 2.3f, paint)
-            }
-            paint.shader = RadialGradient(x - r * .3f, y - r * .3f, r * 1.6f, intArrayOf(Color.argb((250 * fade).toInt(), 255, 250, 211), Color.argb((230 * fade).toInt(), 255, 188, 71)), null, Shader.TileMode.CLAMP)
-            c.drawCircle(x, y, r, paint); paint.shader = null
         }
     }
 }

@@ -41,13 +41,17 @@ class MainActivity : Activity() {
         page.addView(preview)
         page.addView(text("وضعیت آب‌وهوا", 18f, ink, true).apply { setPadding(0, dp(26), 0, dp(5)) })
         page.addView(text("برای آزمایش انیمیشن، یک حالت انتخاب کنید", 13f, muted).apply { setPadding(0, 0, 0, dp(10)) })
-        val weatherRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        Weather.entries.forEach { item ->
-            weatherRow.addView(choice("${item.icon}\n${item.label}", item == weather) {
-                Settings.prefs(this).edit().putString("weather", item.name).apply(); changed()
-            }, LinearLayout.LayoutParams(0, dp(70), 1f).apply { marginEnd = dp(5) })
+        Weather.entries.chunked(3).forEach { items ->
+            val weatherRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            items.forEach { item ->
+                weatherRow.addView(choice("${item.icon}\n${item.label}", item == weather) {
+                    Settings.prefs(this).edit().putString("weather", item.name).apply(); changed()
+                }, LinearLayout.LayoutParams(0, dp(70), 1f).apply { marginEnd = dp(5) })
+            }
+            // Keep the same button width on the final, shorter row.
+            repeat(3 - items.size) { weatherRow.addView(View(this), LinearLayout.LayoutParams(0, dp(70), 1f)) }
+            page.addView(weatherRow, LinearLayout.LayoutParams(-1, dp(70)).apply { bottomMargin = dp(6) })
         }
-        page.addView(weatherRow)
         page.addView(text("رنگ ویجت", 18f, ink, true).apply { setPadding(0, dp(24), 0, dp(10)) })
         val themes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("تیره", "آبی", "بنفش").forEachIndexed { index, label ->
