@@ -21,6 +21,39 @@ class WeatherApplication : Application() {
 
 internal object AppDiagnostics {
     private fun file(context: Context) = java.io.File(context.noBackupFilesDir, "last-crash.txt")
+    private fun eventsFile(context: Context) = java.io.File(context.noBackupFilesDir, "diagnostic-events.txt")
+    // Only fixed event codes written by this app; never log UI text or launcher contents.
+    @Synchronized fun event(context: Context, code: String) {
+        runCatching {
+            val file = eventsFile(context)
+            val previous = if (file.isFile) file.readLines().takeLast(39) else emptyList()
+            file.writeText((previous + "${System.currentTimeMillis()} $code").joinToString("\n", postfix = "\n"))
+        }
+    }
+    fun report(context: Context): String {
+        val component = android.content.ComponentName(context, RainAccessibilityService::class.java).flattenToString()
+        val enabled = android.provider.Settings.Secure.getString(context.contentResolver,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?.split(":")?.any {
+                android.content.ComponentName.unflattenFromString(it) == android.content.ComponentName(context, RainAccessibilityService::class.java)
+            } == true
+        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+        val events = runCatching { eventsFile(context).takeIf { it.isFile }?.readText() }.getOrNull() ?: "No recorded events"
+        val crash = read(context) ?: "No Java/Kotlin crash recorded"
+        return """Weather Widget diagnostics
+Device: ${Build.MANUFACTURER} ${Build.MODEL}
+Android SDK: ${Build.VERSION.SDK_INT}
+App version: $version
+Weather: ${Settings.weather(context).name}
+Service component: $component
+Service enabled in settings: $enabled
+Service connected in app process: ${RainAccessibilityService.instance != null}
+
+Recent app events (time in milliseconds since epoch):
+$events
+Last uncaught Java/Kotlin exception:
+$crash
+""".take(24000)
+    }
     fun record(context: Context, error: Throwable) {
         val report = buildString {
             appendLine("SDK: ${Build.VERSION.SDK_INT}")
@@ -43,5 +76,5 @@ internal object AppDiagnostics {
     fun read(context: Context): String? = runCatching {
         file(context).takeIf { it.isFile }?.readText()?.take(12000)
     }.getOrNull()
-    fun clear(context: Context) { file(context).delete() }
+    fun clear(context: Context) { file(context).delete(); eventsFile(context).delete() }
 }

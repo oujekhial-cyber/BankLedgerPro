@@ -72,12 +72,10 @@ class MainActivity : Activity() {
             text = "تماشای انیمیشن"; isAllCaps = false; setTextColor(Color.rgb(11, 35, 51)); background = shape(Color.rgb(150, 219, 244), 16)
             setOnClickListener { startActivity(android.content.Intent(this@MainActivity, WeatherAnimationActivity::class.java).putExtra("weather", weather.name)) }
         }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(26) })
-        if (AppDiagnostics.read(this) != null) {
-            page.addView(Button(this).apply {
-                text = "مشاهده گزارش آخرین خطا"; isAllCaps = false
-                setOnClickListener { showDiagnostic() }
-            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(14) })
-        }
+        page.addView(Button(this).apply {
+            text = "گزارش عیب‌یابی و ذخیره فایل"; isAllCaps = false
+            setOnClickListener { showDiagnostic() }
+        }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(14) })
         page.addView(text("برای افزودن ویجت، روی فضای خالی صفحه اصلی نگه دارید و از بخش ویجت‌ها «هوا و زمان» را انتخاب کنید. اندازه را با نگه‌داشتن و کشیدن لبه‌ها تغییر دهید. تنظیمات برای همه ویجت‌ها مشترک است.", 13f, muted).apply { setPadding(0, dp(22), 0, 0); setLineSpacing(dp(4).toFloat(), 1f) })
     }
     private fun choice(label: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
@@ -86,19 +84,40 @@ class MainActivity : Activity() {
         isClickable = true; isFocusable = true; setOnClickListener { onClick() }
     }
     private fun showDiagnostic() {
-        val report = AppDiagnostics.read(this) ?: return
+        val report = AppDiagnostics.report(this)
         val body = TextView(this).apply {
-            text = "این گزارش فقط روی گوشی ذخیره شده و خودکار ارسال نمی‌شود. در صورت تمایل آن را کپی و ارسال کنید.\n\n" + report
+            text = "گزارش فقط روی گوشی است و خودکار ارسال نمی‌شود. شامل مدل گوشی، نسخه اندروید، وضعیت سرویس، مراحل اجرای افکت و خطای فنی است؛ پیش از ارسال آن را بررسی کنید.\n\n" + report
             setTextIsSelectable(true); setPadding(dp(20), dp(12), dp(20), dp(12))
         }
-        android.app.AlertDialog.Builder(this).setTitle("گزارش فنی آخرین خطا")
+        android.app.AlertDialog.Builder(this).setTitle("گزارش عیب‌یابی")
             .setView(ScrollView(this).apply { addView(body) })
-            .setPositiveButton("کپی گزارش") { _, _ ->
-                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("گزارش خطا", report))
+            .setPositiveButton("ذخیره فایل") { _, _ ->
+                val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TITLE, "weather-diagnostics.txt")
+                }
+                try { startActivityForResult(intent, 832) }
+                catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(this, "برنامه ذخیره فایل پیدا نشد؛ از گزینه کپی استفاده کنید.", android.widget.Toast.LENGTH_LONG).show()
+                }
             }
-            .setNeutralButton("حذف گزارش") { _, _ -> AppDiagnostics.clear(this); render() }
+            .setNeutralButton("کپی گزارش") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("گزارش عیب‌یابی", report))
+            }
             .setNegativeButton("بستن", null).show()
+    }
+    @Deprecated("Uses the system document picker for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 832 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val success = runCatching {
+            val stream = contentResolver.openOutputStream(uri) ?: error("Cannot open document")
+            stream.bufferedWriter(Charsets.UTF_8).use { it.write(AppDiagnostics.report(this)) }
+        }.isSuccess
+        android.widget.Toast.makeText(this, if (success) "گزارش ذخیره شد" else "ذخیره گزارش ناموفق بود؛ از گزینه کپی استفاده کنید.", android.widget.Toast.LENGTH_LONG).show()
     }
     private fun changed() { WeatherWidget.refreshAll(this); render() }
 }

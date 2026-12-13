@@ -31,7 +31,7 @@ class RainAccessibilityService : AccessibilityService() {
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
     )?.activityInfo?.packageName
 
-    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this; AppDiagnostics.event(this, "service_connected") }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: return
@@ -51,16 +51,20 @@ class RainAccessibilityService : AccessibilityService() {
         if (overlay != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             pkg != homePackage() && pkg != packageName) removeOverlay()
     }
-    override fun onInterrupt() { removeOverlay() }
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); removeOverlay(); if (instance === this) instance = null; super.onDestroy() }
+    override fun onInterrupt() { AppDiagnostics.event(this, "service_interrupted"); removeOverlay() }
+    override fun onDestroy() { AppDiagnostics.event(this, "service_destroyed"); handler.removeCallbacksAndMessages(null); removeOverlay(); if (instance === this) instance = null; super.onDestroy() }
 
     fun playWhenHome(widgetBounds: Rect?, weather: Weather, attempt: Int = 0) {
+        if (attempt == 0) AppDiagnostics.event(this, "play_requested_${weather.name}")
         val home = homePackage()
         val root = rootInActiveWindow
         if (root == null || home == null || root.packageName?.toString() != home) {
             root?.recycle()
             if (attempt < 6) handler.postDelayed({ playWhenHome(widgetBounds, weather, attempt + 1) }, 150)
-            else android.widget.Toast.makeText(this, "صفحه اصلی شناسایی نشد؛ دوباره ویجت را لمس کنید.", android.widget.Toast.LENGTH_SHORT).show()
+            else {
+                AppDiagnostics.event(this, if (home == null) "home_unavailable" else if (root == null) "active_window_unavailable" else "active_window_not_home")
+                android.widget.Toast.makeText(this, "صفحه اصلی شناسایی نشد؛ دوباره ویجت را لمس کنید.", android.widget.Toast.LENGTH_SHORT).show()
+            }
             return
         }
         val metrics = resources.displayMetrics
@@ -80,6 +84,7 @@ class RainAccessibilityService : AccessibilityService() {
             if (targets.size != 1) targets.clear()
         }
         root.recycle()
+        AppDiagnostics.event(this, if (targets.isEmpty()) "widget_bounds_unavailable" else "widget_bounds_found")
         removeOverlay()
         val scene = createWeatherOverlay(this, weather, targets) { removeOverlay() }
         val params = WindowManager.LayoutParams(
@@ -89,7 +94,9 @@ class RainAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START }
-        try { windowManager.addView(scene, params); overlay = scene } catch (_: RuntimeException) {
+        try { windowManager.addView(scene, params); overlay = scene; AppDiagnostics.event(this, "overlay_added") } catch (error: RuntimeException) {
+            AppDiagnostics.event(this, "overlay_add_failed_${error.javaClass.simpleName}")
+            runCatching { AppDiagnostics.record(this, error) }
             overlay = null
             android.widget.Toast.makeText(this, "نمایش افکت ممکن نشد؛ تنظیمات دسترس‌پذیری را بررسی کنید.", android.widget.Toast.LENGTH_SHORT).show()
         }
@@ -109,6 +116,7 @@ class RainAccessibilityService : AccessibilityService() {
     private fun removeOverlay() {
         val old = overlay ?: return
         overlay = null
+        AppDiagnostics.event(this, "overlay_removed")
         old.stop()
         try { windowManager.removeView(old) } catch (_: IllegalArgumentException) { }
     }
@@ -126,6 +134,18 @@ internal fun createWeatherOverlay(context: Context, weather: Weather, bounds: Li
 internal abstract class WeatherOverlay(context: Context) : View(context) {
     protected var stopped = false
     private var completionQueued = false
+    private var loggedFirstFrame = false
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        AppDiagnostics.event(context, "overlay_attached_${javaClass.simpleName}")
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!loggedFirstFrame) {
+            loggedFirstFrame = true
+            AppDiagnostics.event(context, "overlay_first_frame_${javaClass.simpleName}")
+        }
+    }
     fun stop() { stopped = true }
     // Removing the window during ViewRoot's draw traversal can break some launchers.
     // Defer completion until the current frame has finished, and schedule it only once.
