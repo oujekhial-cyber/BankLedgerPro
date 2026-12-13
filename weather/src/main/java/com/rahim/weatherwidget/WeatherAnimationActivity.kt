@@ -20,9 +20,14 @@ class WeatherAnimationActivity : Activity() {
                 }, 350)
             } else {
                 AppDiagnostics.event(this, "service_not_connected")
+                val enabled = AppDiagnostics.serviceEnabled(this)
+                val title = if (enabled) "اتصال سرویس قطع شده" else "فعال‌سازی افکت روی صفحه اصلی"
+                val message = if (enabled)
+                    "دسترسی فعال است، اما اندروید سرویس را متصل نکرده است. در تنظیمات دسترس‌پذیری سرویس «افکت هوا روی صفحه اصلی» را خاموش و دوباره روشن کنید. در گوشی‌های شیائومی محدودیت باتری برنامه را نیز بررسی کنید. اگر مشکل تکرار شد گزارش عیب‌یابی را ارسال کنید."
+                else "برای نمایش افکت روی صفحه اصلی، سرویس دسترس‌پذیری «افکت هوا روی صفحه اصلی» را فعال کنید. برنامه اطلاعات صفحه را ذخیره یا ارسال نمی‌کند. سپس به صفحه اصلی برگردید و دوباره ویجت را لمس کنید."
                 android.app.AlertDialog.Builder(this)
-                    .setTitle("فعال‌سازی افکت روی صفحه اصلی")
-                    .setMessage("برای نمایش افکت روی صفحه اصلی و تشخیص محدوده ویجت، سرویس دسترس‌پذیری «افکت هوا روی صفحه اصلی» را فعال کنید. برنامه فقط هنگام پخش افکت، محدوده ویجت را می‌خواند و متن یا محتوای آنها را ذخیره یا ارسال نمی‌کند. بعد از فعال‌سازی به صفحه اصلی برگردید و دوباره ویجت را لمس کنید.")
+                    .setTitle(title)
+                    .setMessage(message)
                     .setPositiveButton("تنظیمات دسترس‌پذیری") { _, _ ->
                         startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); finish()
                     }

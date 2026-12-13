@@ -30,12 +30,22 @@ internal object AppDiagnostics {
             file.writeText((previous + "${System.currentTimeMillis()} $code").joinToString("\n", postfix = "\n"))
         }
     }
+    fun serviceEnabled(context: Context): Boolean = runCatching {
+        val component = android.content.ComponentName(context, RainAccessibilityService::class.java)
+        android.provider.Settings.Secure.getString(context.contentResolver,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?.split(":")?.any {
+                android.content.ComponentName.unflattenFromString(it) == component
+            } == true
+    }.getOrDefault(false)
     fun report(context: Context): String {
         val component = android.content.ComponentName(context, RainAccessibilityService::class.java).flattenToString()
-        val enabled = android.provider.Settings.Secure.getString(context.contentResolver,
-            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)?.split(":")?.any {
-                android.content.ComponentName.unflattenFromString(it) == android.content.ComponentName(context, RainAccessibilityService::class.java)
-            } == true
+        val enabled = serviceEnabled(context)
+        val exits = if (Build.VERSION.SDK_INT >= 30) runCatching {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            manager.getHistoricalProcessExitReasons(context.packageName, 0, 5).joinToString("\n") {
+                "time=${it.timestamp} reason=${it.reason} status=${it.status} importance=${it.importance}"
+            }.ifEmpty { "None available" }
+        }.getOrDefault("Unavailable") else "Requires Android 11+"
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
         val events = runCatching { eventsFile(context).takeIf { it.isFile }?.readText() }.getOrNull() ?: "No recorded events"
         val crash = read(context) ?: "No Java/Kotlin crash recorded"
@@ -52,6 +62,8 @@ Recent app events (time in milliseconds since epoch):
 $events
 Last uncaught Java/Kotlin exception:
 $crash
+Recent process exits (Android reason codes; no descriptions):
+$exits
 """.take(24000)
     }
     fun record(context: Context, error: Throwable) {

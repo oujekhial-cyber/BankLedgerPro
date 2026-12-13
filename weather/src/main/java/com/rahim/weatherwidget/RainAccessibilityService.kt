@@ -36,20 +36,31 @@ class RainAccessibilityService : AccessibilityService() {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: return
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg == homePackage()) {
+            // Check only the clicked node; traversing every clicked launcher subtree may stall
+            // an accessibility service on launchers with very large trees.
             val source = event.source ?: return
-            val metrics = resources.displayMetrics
-            val matches = mutableListOf<Rect>()
-            collectBounds(source, matches, metrics.widthPixels, metrics.heightPixels, 0)
-            source.recycle()
-            if (matches.size == 1) {
-                lastWidgetBounds = Rect(matches[0])
-                lastWidgetClick = SystemClock.uptimeMillis()
-            } else {
-                lastWidgetBounds = null
+            if (source.contentDescription?.toString() == getString(R.string.widget_accessibility_label)) {
+                val rect = Rect()
+                source.getBoundsInScreen(rect)
+                if (source.isVisibleToUser && rect.width() > 20 && rect.height() > 20) {
+                    lastWidgetBounds = rect
+                    lastWidgetClick = SystemClock.uptimeMillis()
+                }
             }
+            source.recycle()
         }
         if (overlay != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            pkg != homePackage() && pkg != packageName) removeOverlay()
+            pkg != homePackage() && pkg != packageName) {
+            // Some launchers emit transient system-window events while still active.
+            // Close only after checking the actual active window, not the event alone.
+            val active = rootInActiveWindow
+            val activePackage = active?.packageName?.toString()
+            active?.recycle()
+            if (activePackage != homePackage() && activePackage != packageName) {
+                AppDiagnostics.event(this, "overlay_closed_active_window_changed")
+                removeOverlay()
+            }
+        }
     }
     override fun onInterrupt() { AppDiagnostics.event(this, "service_interrupted"); removeOverlay() }
     override fun onDestroy() { AppDiagnostics.event(this, "service_destroyed"); handler.removeCallbacksAndMessages(null); removeOverlay(); if (instance === this) instance = null; super.onDestroy() }
@@ -60,7 +71,7 @@ class RainAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
         if (root == null || home == null || root.packageName?.toString() != home) {
             root?.recycle()
-            if (attempt < 6) handler.postDelayed({ playWhenHome(widgetBounds, weather, attempt + 1) }, 150)
+            if (attempt < 12) handler.postDelayed({ playWhenHome(widgetBounds, weather, attempt + 1) }, 200)
             else {
                 AppDiagnostics.event(this, if (home == null) "home_unavailable" else if (root == null) "active_window_unavailable" else "active_window_not_home")
                 android.widget.Toast.makeText(this, "صفحه اصلی شناسایی نشد؛ دوباره ویجت را لمس کنید.", android.widget.Toast.LENGTH_SHORT).show()
@@ -79,14 +90,17 @@ class RainAccessibilityService : AccessibilityService() {
         if (valid(candidate)) {
             targets.add(Rect(candidate!!))
         } else {
-            collectBounds(root, targets, metrics.widthPixels, metrics.heightPixels, 0)
+            collectBounds(root, targets, metrics.widthPixels, metrics.heightPixels, 0, intArrayOf(120))
             // Do not guess which widget was tapped when multiple matches are exposed.
             if (targets.size != 1) targets.clear()
         }
         root.recycle()
         AppDiagnostics.event(this, if (targets.isEmpty()) "widget_bounds_unavailable" else "widget_bounds_found")
         removeOverlay()
-        val scene = createWeatherOverlay(this, weather, targets) { removeOverlay() }
+        val scene = createWeatherOverlay(this, weather, targets) {
+            AppDiagnostics.event(this, "overlay_animation_finished")
+            removeOverlay()
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -101,16 +115,18 @@ class RainAccessibilityService : AccessibilityService() {
             android.widget.Toast.makeText(this, "نمایش افکت ممکن نشد؛ تنظیمات دسترس‌پذیری را بررسی کنید.", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    private fun collectBounds(node: AccessibilityNodeInfo, out: MutableList<Rect>, width: Int, height: Int, depth: Int) {
-        if (depth > 30 || out.size >= 150) return
+    private fun collectBounds(node: AccessibilityNodeInfo, out: MutableList<Rect>, width: Int, height: Int, depth: Int, remaining: IntArray) {
+        if (depth > 12 || remaining[0] <= 0 || out.size >= 2) return
+        remaining[0]--
         val rect = Rect(); node.getBoundsInScreen(rect)
         if (node.isVisibleToUser && node.contentDescription?.toString() == getString(R.string.widget_accessibility_label) &&
             rect.width() > 20 && rect.height() > 20 && rect.width() <= width && rect.height() < height &&
             rect.bottom > 0 && rect.top < height && out.none { it == rect }) out.add(rect)
-        for (i in 0 until min(node.childCount, 100)) {
+        for (i in 0 until min(node.childCount, 40)) {
+            if (remaining[0] <= 0 || out.size >= 2) break
             val child = node.getChild(i) ?: continue
-            collectBounds(child, out, width, height, depth + 1)
-            child.recycle()
+            try { collectBounds(child, out, width, height, depth + 1, remaining) }
+            finally { child.recycle() }
         }
     }
     private fun removeOverlay() {
