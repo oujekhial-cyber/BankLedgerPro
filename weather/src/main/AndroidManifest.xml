@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
     <application android:label="هوا و زمان" android:theme="@style/AppTheme" android:supportsRtl="true" android:allowBackup="true">
         <activity android:name=".WeatherAnimationActivity" android:exported="false" android:theme="@style/AnimationTheme" />
         <activity android:name=".MainActivity" android:exported="true">

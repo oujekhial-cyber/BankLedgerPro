@@ -46,7 +46,10 @@ class WeatherWidget : AppWidgetProvider() {
             views.setCharSequence(R.id.clock, "setFormat12Hour", format)
             views.setCharSequence(R.id.clock, "setFormat24Hour", format)
             val intent = Intent(context, WeatherAnimationActivity::class.java).putExtra("weather", weather.name).putExtra("from_widget", true)
-            val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            // RemoteViews adds the tapped view's screen bounds as fill-in data. An immutable
+            // PendingIntent discards that data, preventing reliable widget-edge collisions.
+            val mutability = if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
             views.setOnClickPendingIntent(R.id.widget_root, pending)
             manager.updateAppWidget(id, views)
         }

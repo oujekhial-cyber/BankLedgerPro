@@ -24,6 +24,8 @@ class RainAccessibilityService : AccessibilityService() {
     companion object { var instance: RainAccessibilityService? = null; private set }
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: WeatherOverlay? = null
+    private var lastWidgetBounds: Rect? = null
+    private var lastWidgetClick = 0L
     private val windowManager by lazy { getSystemService(Context.WINDOW_SERVICE) as WindowManager }
     private fun homePackage(): String? = packageManager.resolveActivity(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
@@ -31,9 +33,23 @@ class RainAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (overlay == null || event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (event == null) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg != homePackage() && pkg != packageName) removeOverlay()
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg == homePackage()) {
+            val source = event.source ?: return
+            val metrics = resources.displayMetrics
+            val matches = mutableListOf<Rect>()
+            collectBounds(source, matches, metrics.widthPixels, metrics.heightPixels, 0)
+            source.recycle()
+            if (matches.size == 1) {
+                lastWidgetBounds = Rect(matches[0])
+                lastWidgetClick = SystemClock.uptimeMillis()
+            } else {
+                lastWidgetBounds = null
+            }
+        }
+        if (overlay != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            pkg != homePackage() && pkg != packageName) removeOverlay()
     }
     override fun onInterrupt() { removeOverlay() }
     override fun onDestroy() { handler.removeCallbacksAndMessages(null); removeOverlay(); if (instance === this) instance = null; super.onDestroy() }
@@ -44,14 +60,20 @@ class RainAccessibilityService : AccessibilityService() {
         if (root == null || home == null || root.packageName?.toString() != home) {
             root?.recycle()
             if (attempt < 6) handler.postDelayed({ playWhenHome(widgetBounds, weather, attempt + 1) }, 150)
+            else android.widget.Toast.makeText(this, "صفحه اصلی شناسایی نشد؛ دوباره ویجت را لمس کنید.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         val metrics = resources.displayMetrics
         val targets = mutableListOf<Rect>()
-        // The launcher supplies the actual clicked view bounds on most devices.
-        if (widgetBounds != null && widgetBounds.width() > 20 && widgetBounds.height() > 20 &&
-            widgetBounds.left >= 0 && widgetBounds.top >= 0 && widgetBounds.right <= metrics.widthPixels && widgetBounds.bottom <= metrics.heightPixels) {
-            targets.add(Rect(widgetBounds))
+        fun valid(rect: Rect?) = rect != null && rect.width() > 20 && rect.height() > 20 &&
+            rect.left >= 0 && rect.top >= 0 && rect.right <= metrics.widthPixels && rect.bottom <= metrics.heightPixels
+        // The current tap's source is authoritative; a recent matched accessibility event
+        // is a fallback only, so a stale event cannot override a newer widget tap.
+        val recent = lastWidgetBounds?.takeIf { SystemClock.uptimeMillis() - lastWidgetClick < 3000 }
+        val candidate = if (valid(widgetBounds)) widgetBounds else recent
+        lastWidgetBounds = null
+        if (valid(candidate)) {
+            targets.add(Rect(candidate!!))
         } else {
             collectBounds(root, targets, metrics.widthPixels, metrics.heightPixels, 0)
             // Do not guess which widget was tapped when multiple matches are exposed.
@@ -59,13 +81,7 @@ class RainAccessibilityService : AccessibilityService() {
         }
         root.recycle()
         removeOverlay()
-        val scene = when (weather) {
-            Weather.SNOWY -> SnowOverlay(this, targets) { removeOverlay() }
-            Weather.CLOUDY -> StormOverlay(this) { removeOverlay() }
-            Weather.FOGGY -> FogOverlay(this) { removeOverlay() }
-            Weather.SUNNY -> SunOverlay(this) { removeOverlay() }
-            Weather.RAINY -> RainOverlay(this, targets) { removeOverlay() }
-        }
+        val scene = createWeatherOverlay(this, weather, targets) { removeOverlay() }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -73,7 +89,10 @@ class RainAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START }
-        try { windowManager.addView(scene, params); overlay = scene } catch (_: RuntimeException) { overlay = null }
+        try { windowManager.addView(scene, params); overlay = scene } catch (_: RuntimeException) {
+            overlay = null
+            android.widget.Toast.makeText(this, "نمایش افکت ممکن نشد؛ تنظیمات دسترس‌پذیری را بررسی کنید.", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
     private fun collectBounds(node: AccessibilityNodeInfo, out: MutableList<Rect>, width: Int, height: Int, depth: Int) {
         if (depth > 30 || out.size >= 150) return
@@ -95,7 +114,16 @@ class RainAccessibilityService : AccessibilityService() {
     }
 }
 
-private abstract class WeatherOverlay(context: Context) : View(context) {
+internal fun createWeatherOverlay(context: Context, weather: Weather, bounds: List<Rect>, finish: () -> Unit): WeatherOverlay =
+    when (weather) {
+        Weather.SNOWY -> SnowOverlay(context, bounds, finish)
+        Weather.CLOUDY -> StormOverlay(context, finish)
+        Weather.FOGGY -> FogOverlay(context, finish)
+        Weather.SUNNY -> SunOverlay(context, finish)
+        Weather.RAINY -> RainOverlay(context, bounds, finish)
+    }
+
+internal abstract class WeatherOverlay(context: Context) : View(context) {
     protected var stopped = false
     fun stop() { stopped = true }
 }
@@ -150,11 +178,11 @@ private class RainOverlay(context: Context, private val bounds: List<Rect>, priv
                 reset(drop)
             } else if (nextY > height || nextX > width + drop.length) reset(drop) else { drop.x = nextX; drop.y = nextY }
             // A soft dark edge makes bright rain visible on pale wallpapers too.
-            paint.strokeWidth = max(2f, density * 2f)
+            paint.strokeWidth = max(3f, density * 3f)
             paint.color = Color.argb((100 * fade).toInt(), 19, 40, 53)
             canvas.drawLine(drop.x - drop.length * .16f, drop.y - drop.length, drop.x, drop.y, paint)
             paint.color = Color.argb((drop.alpha * fade).toInt(), 226, 247, 255)
-            paint.strokeWidth = max(1.5f, density * 1.1f)
+            paint.strokeWidth = max(2f, density * 1.9f)
             canvas.drawLine(drop.x - drop.length * .16f, drop.y - drop.length, drop.x, drop.y, paint)
         }
         val iterator = splashes.iterator()
@@ -180,6 +208,7 @@ private class SnowOverlay(context: Context, private val bounds: List<Rect>, priv
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val flakes = mutableListOf<Flake>()
     private val settled = mutableListOf<Settled>()
+    private val snowCap = android.graphics.Path()
     private val location = IntArray(2)
     private val density = resources.displayMetrics.density
     private var started = 0L
@@ -235,6 +264,29 @@ private class SnowOverlay(context: Context, private val bounds: List<Rect>, priv
             paint.color = Color.argb((flake.alpha * fade).toInt(), 244, 251, 255)
             canvas.drawCircle(flake.x, flake.y, flake.radius, paint)
         }
+        // Build up a continuous, slightly uneven snow cap over the actual widget edge.
+        val accumulation = (elapsed / 3000f).coerceIn(0f, 1f)
+        for (r in bounds) {
+            val left = (r.left - location[0]).toFloat().coerceIn(0f, width.toFloat())
+            val right = (r.right - location[0]).toFloat().coerceIn(0f, width.toFloat())
+            val top = (r.top - location[1]).toFloat()
+            if (right <= left || top !in 0f..height.toFloat()) continue
+            val cap = snowCap
+            cap.rewind()
+            cap.moveTo(left, top)
+            val step = 6f * density
+            var x = left
+            while (x < right) {
+                val irregular = 1.2f + .55f * kotlin.math.sin(x / (15f * density)) + .25f * kotlin.math.sin(x / (5f * density))
+                cap.lineTo(x, top - irregular * 4f * density * accumulation)
+                x += step
+            }
+            cap.lineTo(right, top - 4f * density * accumulation)
+            cap.lineTo(right, top + density)
+            cap.close()
+            paint.color = Color.argb((225 * fade * accumulation).toInt().coerceIn(0, 255), 238, 248, 255)
+            canvas.drawPath(cap, paint)
+        }
         // Deposited flakes remain visible until the one-shot animation fades away.
         for (flake in settled) {
             paint.color = Color.argb((105 * fade).toInt(), 47, 72, 92)
@@ -254,6 +306,7 @@ private class StormOverlay(context: Context, private val finish: () -> Unit) : W
     private val random = Random(SystemClock.uptimeMillis())
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bolts = mutableListOf<Bolt>()
+    private val cloudRenderer = CloudRenderer(context)
     private var started = 0L
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -310,19 +363,7 @@ private class StormOverlay(context: Context, private val finish: () -> Unit) : W
         canvas.drawColor(Color.argb((55 * fade).toInt(), 9, 17, 33))
         canvas.drawColor(Color.argb((110 * illumination).toInt(), 202, 225, 255))
 
-        // Soft, overlapping cloud puffs remain confined to the upper portion of the screen.
-        paint.style = Paint.Style.FILL
-        for (i in 0 until 9) {
-            val radius = width * (.22f + (i % 3) * .035f)
-            val x = ((i * width * .21f + t * (4 + i % 3) * density) % (width + radius * 2)) - radius
-            val y = height * (.035f + (i % 3) * .045f)
-            val shade = (55 + 65 * illumination).toInt().coerceIn(0, 255)
-            paint.shader = android.graphics.RadialGradient(x, y, radius,
-                intArrayOf(Color.argb((155 * fade).toInt(), shade, shade + 8, shade + 18), Color.TRANSPARENT),
-                null, android.graphics.Shader.TileMode.CLAMP)
-            canvas.drawCircle(x, y, radius, paint)
-        }
-        paint.shader = null
+        cloudRenderer.draw(canvas, width.toFloat(), height.toFloat(), t, fade, illumination)
         if (bolts.size >= 2) {
             if (first > 0f) drawBolt(canvas, bolts[0], first * fade)
             if (second > 0f) drawBolt(canvas, bolts[1], second * fade)
