@@ -125,7 +125,15 @@ internal fun createWeatherOverlay(context: Context, weather: Weather, bounds: Li
 
 internal abstract class WeatherOverlay(context: Context) : View(context) {
     protected var stopped = false
+    private var completionQueued = false
     fun stop() { stopped = true }
+    // Removing the window during ViewRoot's draw traversal can break some launchers.
+    // Defer completion until the current frame has finished, and schedule it only once.
+    protected fun finishAfterFrame(action: () -> Unit) {
+        if (completionQueued || stopped) return
+        completionQueued = true
+        post { if (!stopped) action() }
+    }
 }
 
 private class RainOverlay(context: Context, private val bounds: List<Rect>, private val finish: () -> Unit) : WeatherOverlay(context) {
@@ -152,7 +160,7 @@ private class RainOverlay(context: Context, private val bounds: List<Rect>, priv
         val now = SystemClock.uptimeMillis()
         if (started == 0L) { started = now; previous = now; repeat(145) { drops.add(Drop(0f, 0f, 0f, 0f, 0).also { reset(it, true) }) } }
         val elapsed = now - started
-        if (elapsed >= 4500) { finish(); return }
+        if (elapsed >= 4500) { finishAfterFrame(finish); return }
         val dt = min((now - previous) / 1000f, .05f); previous = now
         val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
         getLocationOnScreen(location)
@@ -232,7 +240,7 @@ private class SnowOverlay(context: Context, private val bounds: List<Rect>, priv
             repeat(150) { flakes.add(Flake(0f, 0f, 0f, 0f, 0f, 0).also { reset(it, true) }) }
         }
         val elapsed = now - started
-        if (elapsed >= 4500) { finish(); return }
+        if (elapsed >= 4500) { finishAfterFrame(finish); return }
         val dt = min((now - previous) / 1000f, .05f)
         previous = now
         val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
@@ -353,7 +361,7 @@ private class StormOverlay(context: Context, private val finish: () -> Unit) : W
         val now = SystemClock.uptimeMillis()
         if (started == 0L) started = now
         val elapsed = now - started
-        if (elapsed >= 4500) { finish(); return }
+        if (elapsed >= 4500) { finishAfterFrame(finish); return }
         val t = elapsed / 1000f
         val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
         // Uneven double strokes, each only a fraction of a second, like real lightning return strokes.
@@ -395,7 +403,7 @@ private class FogOverlay(context: Context, private val finish: () -> Unit) : Wea
         val now = SystemClock.uptimeMillis()
         if (started == 0L) started = now
         val elapsed = now - started
-        if (elapsed >= 4500) { finish(); return }
+        if (elapsed >= 4500) { finishAfterFrame(finish); return }
         val fade = min(1f, min(elapsed / 700f, (4500 - elapsed) / 900f)).coerceAtLeast(0f)
         fog.draw(canvas, width.toFloat(), height.toFloat(), elapsed / 1000f, fade)
         postInvalidateOnAnimation()
@@ -411,7 +419,7 @@ private class SunOverlay(context: Context, private val finish: () -> Unit) : Wea
         val now = SystemClock.uptimeMillis()
         if (started == 0L) started = now
         val elapsed = now - started
-        if (elapsed >= 4500) { finish(); return }
+        if (elapsed >= 4500) { finishAfterFrame(finish); return }
         val fade = min(1f, min(elapsed / 700f, (4500 - elapsed) / 900f)).coerceAtLeast(0f)
         sun.draw(canvas, width.toFloat(), height.toFloat(), elapsed / 1000f, fade)
         postInvalidateOnAnimation()

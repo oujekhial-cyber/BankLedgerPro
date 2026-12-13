@@ -72,12 +72,33 @@ class MainActivity : Activity() {
             text = "تماشای انیمیشن"; isAllCaps = false; setTextColor(Color.rgb(11, 35, 51)); background = shape(Color.rgb(150, 219, 244), 16)
             setOnClickListener { startActivity(android.content.Intent(this@MainActivity, WeatherAnimationActivity::class.java).putExtra("weather", weather.name)) }
         }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(26) })
+        if (AppDiagnostics.read(this) != null) {
+            page.addView(Button(this).apply {
+                text = "مشاهده گزارش آخرین خطا"; isAllCaps = false
+                setOnClickListener { showDiagnostic() }
+            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(14) })
+        }
         page.addView(text("برای افزودن ویجت، روی فضای خالی صفحه اصلی نگه دارید و از بخش ویجت‌ها «هوا و زمان» را انتخاب کنید. اندازه را با نگه‌داشتن و کشیدن لبه‌ها تغییر دهید. تنظیمات برای همه ویجت‌ها مشترک است.", 13f, muted).apply { setPadding(0, dp(22), 0, 0); setLineSpacing(dp(4).toFloat(), 1f) })
     }
     private fun choice(label: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 13f; gravity = Gravity.CENTER; setTextColor(if (selected) Color.rgb(12, 36, 51) else ink)
         background = shape(if (selected) Color.rgb(150, 219, 244) else Color.rgb(35, 50, 69), 14)
         isClickable = true; isFocusable = true; setOnClickListener { onClick() }
+    }
+    private fun showDiagnostic() {
+        val report = AppDiagnostics.read(this) ?: return
+        val body = TextView(this).apply {
+            text = "این گزارش فقط روی گوشی ذخیره شده و خودکار ارسال نمی‌شود. در صورت تمایل آن را کپی و ارسال کنید.\n\n" + report
+            setTextIsSelectable(true); setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        android.app.AlertDialog.Builder(this).setTitle("گزارش فنی آخرین خطا")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton("کپی گزارش") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("گزارش خطا", report))
+            }
+            .setNeutralButton("حذف گزارش") { _, _ -> AppDiagnostics.clear(this); render() }
+            .setNegativeButton("بستن", null).show()
     }
     private fun changed() { WeatherWidget.refreshAll(this); render() }
 }

@@ -5,7 +5,7 @@
             <category android:name="android.intent.category.HOME" />
         </intent>
     </queries>
-    <application android:label="هوا و زمان" android:theme="@style/AppTheme" android:supportsRtl="true" android:allowBackup="true">
+    <application android:name=".WeatherApplication" android:label="هوا و زمان" android:theme="@style/AppTheme" android:supportsRtl="true" android:allowBackup="true">
         <activity android:name=".WeatherAnimationActivity" android:exported="false" android:theme="@style/AnimationTheme" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
