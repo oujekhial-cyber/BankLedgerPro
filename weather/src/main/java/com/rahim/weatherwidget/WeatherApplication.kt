@@ -43,7 +43,8 @@ internal object AppDiagnostics {
         val exits = if (Build.VERSION.SDK_INT >= 30) runCatching {
             val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             manager.getHistoricalProcessExitReasons(context.packageName, 0, 5).joinToString("\n") {
-                "time=${it.timestamp} reason=${it.reason} status=${it.status} importance=${it.importance}"
+                val description = (it.description ?: "unavailable").replace('\n', ' ').replace('\r', ' ').take(500)
+                "time=${it.timestamp} reason=${it.reason} status=${it.status} importance=${it.importance} pssKB=${it.pss} rssKB=${it.rss}\n  systemDescription=$description"
             }.ifEmpty { "None available" }
         }.getOrDefault("Unavailable") else "Requires Android 11+"
         val packageInfo = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
@@ -66,7 +67,7 @@ Recent app events (time in milliseconds since epoch):
 $events
 Last uncaught Java/Kotlin exception:
 $crash
-Recent process exits (Android reason codes; no descriptions):
+Recent process exits (reason codes and system-provided descriptions):
 $exits
 """.take(24000)
     }

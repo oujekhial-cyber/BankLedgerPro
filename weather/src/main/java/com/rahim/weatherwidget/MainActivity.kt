@@ -91,7 +91,7 @@ class MainActivity : Activity() {
     private fun showDiagnostic() {
         val report = AppDiagnostics.report(this)
         val body = TextView(this).apply {
-            text = "گزارش فقط روی گوشی است و خودکار ارسال نمی‌شود. شامل مدل گوشی، نسخه اندروید، وضعیت سرویس، مراحل اجرای افکت و خطای فنی است؛ پیش از ارسال آن را بررسی کنید.\n\n" + report
+            text = "گزارش فقط روی گوشی است و خودکار ارسال نمی‌شود. شامل مدل گوشی، نسخه اندروید، وضعیت سرویس، مراحل اجرای افکت و توضیح فنی اندروید درباره توقف برنامه است. توضیح اندروید ممکن است اطلاعات بیشتری داشته باشد؛ پیش از ارسال آن را بررسی کنید.\n\n" + report
             setTextIsSelectable(true); setPadding(dp(20), dp(12), dp(20), dp(12))
         }
         android.app.AlertDialog.Builder(this).setTitle("گزارش عیب‌یابی")
