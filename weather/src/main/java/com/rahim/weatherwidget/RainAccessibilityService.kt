@@ -173,12 +173,13 @@ internal abstract class WeatherOverlay(context: Context) : View(context) {
 }
 
 private class RainOverlay(context: Context, private val bounds: List<Rect>, private val finish: () -> Unit) : WeatherOverlay(context) {
-    private data class Drop(var x: Float, var y: Float, var speed: Float, var length: Float, var alpha: Int)
+    private data class Drop(var x: Float, var y: Float, var speed: Float, var length: Float, var alpha: Int, var glassY: Float)
     private data class Splash(val x: Float, val y: Float, val started: Long, val size: Float)
     private val random = Random(SystemClock.uptimeMillis())
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val drops = mutableListOf<Drop>()
     private val splashes = mutableListOf<Splash>()
+    private val glass = RainGlassRenderer(resources.displayMetrics.density)
     private val location = IntArray(2)
     private var started = 0L
     private var previous = 0L
@@ -189,16 +190,17 @@ private class RainOverlay(context: Context, private val bounds: List<Rect>, priv
         d.speed = (400f + random.nextFloat() * 650f) * density
         d.length = (15f + random.nextFloat() * 18f) * density
         d.alpha = 155 + random.nextInt(91)
+        d.glassY = if (random.nextFloat() < .12f) height * (.1f + random.nextFloat() * .8f) else Float.POSITIVE_INFINITY
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (stopped || width == 0 || height == 0) return
         val now = SystemClock.uptimeMillis()
-        if (started == 0L) { started = now; previous = now; repeat(145) { drops.add(Drop(0f, 0f, 0f, 0f, 0).also { reset(it, true) }) } }
+        if (started == 0L) { started = now; previous = now; repeat(145) { drops.add(Drop(0f, 0f, 0f, 0f, 0, 0f).also { reset(it, true) }) } }
         val elapsed = now - started
-        if (elapsed >= 4500) { finishAfterFrame(finish); return }
+        if (elapsed >= EffectTiming.DURATION_MS) { finishAfterFrame(finish); return }
         val dt = min((now - previous) / 1000f, .05f); previous = now
-        val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
+        val fade = EffectTiming.fade(elapsed)
         getLocationOnScreen(location)
         paint.strokeCap = Paint.Cap.ROUND
         for (drop in drops) {
@@ -215,7 +217,13 @@ private class RainOverlay(context: Context, private val bounds: List<Rect>, priv
                     if (crossingX >= r.left - location[0] && crossingX <= r.right - location[0] && top < hitY) hitY = top
                 }
             }
-            if (oldY <= hitY && nextY >= hitY) {
+            val hitsGlass = oldY <= drop.glassY && nextY >= drop.glassY && drop.glassY < hitY
+            if (hitsGlass) {
+                val fraction = (drop.glassY - oldY) / (nextY - oldY)
+                val hitX = oldX + (nextX - oldX) * fraction
+                if (hitX in 0f..width.toFloat()) glass.impact(hitX, drop.glassY, elapsed / 1000f)
+                reset(drop)
+            } else if (oldY <= hitY && nextY >= hitY) {
                 val fraction = (hitY - oldY) / (nextY - oldY)
                 val hitX = oldX + (nextX - oldX) * fraction
                 if (hitX in 0f..width.toFloat() && splashes.size < 180) splashes.add(Splash(hitX, hitY, now, (3f + random.nextFloat() * 4f) * density))
@@ -229,6 +237,7 @@ private class RainOverlay(context: Context, private val bounds: List<Rect>, priv
             paint.strokeWidth = max(2f, density * 1.9f)
             canvas.drawLine(drop.x - drop.length * .16f, drop.y - drop.length, drop.x, drop.y, paint)
         }
+        glass.draw(canvas, width.toFloat(), height.toFloat(), elapsed / 1000f, dt, fade)
         val iterator = splashes.iterator()
         while (iterator.hasNext()) {
             val splash = iterator.next(); val age = (now - splash.started) / 420f
@@ -276,10 +285,10 @@ private class SnowOverlay(context: Context, private val bounds: List<Rect>, priv
             repeat(150) { flakes.add(Flake(0f, 0f, 0f, 0f, 0f, 0).also { reset(it, true) }) }
         }
         val elapsed = now - started
-        if (elapsed >= 4500) { finishAfterFrame(finish); return }
+        if (elapsed >= EffectTiming.DURATION_MS) { finishAfterFrame(finish); return }
         val dt = min((now - previous) / 1000f, .05f)
         previous = now
-        val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
+        val fade = EffectTiming.fade(elapsed)
         val time = elapsed / 1000f
         getLocationOnScreen(location)
         for (flake in flakes) {
@@ -303,10 +312,14 @@ private class SnowOverlay(context: Context, private val bounds: List<Rect>, priv
             } else if (nextY > height || nextX > width + 30f * density) reset(flake)
             else { flake.x = nextX; flake.y = nextY }
             // Dark halo keeps the flakes visible against pale wallpapers.
-            paint.color = Color.argb((90 * fade).toInt(), 25, 46, 65)
-            canvas.drawCircle(flake.x, flake.y, flake.radius + density, paint)
+            paint.color = Color.argb((65 * fade).toInt(), 32, 51, 68)
+            canvas.drawCircle(flake.x, flake.y, flake.radius + density * .8f, paint)
             paint.color = Color.argb((flake.alpha * fade).toInt(), 244, 251, 255)
             canvas.drawCircle(flake.x, flake.y, flake.radius, paint)
+            if (flake.radius > 3f * density) {
+                paint.color = Color.argb((110 * fade).toInt(), 255, 255, 255)
+                canvas.drawCircle(flake.x - flake.radius * .25f, flake.y - flake.radius * .25f, flake.radius * .24f, paint)
+            }
         }
         // Build up a continuous, slightly uneven snow cap over the actual widget edge.
         val accumulation = (elapsed / 3000f).coerceIn(0f, 1f)
@@ -397,12 +410,13 @@ private class StormOverlay(context: Context, private val finish: () -> Unit) : W
         val now = SystemClock.uptimeMillis()
         if (started == 0L) started = now
         val elapsed = now - started
-        if (elapsed >= 4500) { finishAfterFrame(finish); return }
+        if (elapsed >= EffectTiming.DURATION_MS) { finishAfterFrame(finish); return }
         val t = elapsed / 1000f
-        val fade = min(1f, min(elapsed / 400f, (4500 - elapsed) / 600f)).coerceAtLeast(0f)
+        val fade = EffectTiming.fade(elapsed)
         // Uneven double strokes, each only a fraction of a second, like real lightning return strokes.
-        val first = max(flash(t, .85f, .11f), max(flash(t, 1.02f, .075f) * .75f, flash(t, 1.17f, .16f) * .45f))
-        val second = max(flash(t, 2.65f, .09f) * .75f, max(flash(t, 2.79f, .13f), flash(t, 3.03f, .09f) * .5f))
+        val phase = t % 5.3f
+        val first = max(flash(phase, .85f, .11f), max(flash(phase, 1.02f, .075f) * .75f, flash(phase, 1.17f, .16f) * .45f))
+        val second = max(flash(phase, 2.65f, .09f) * .75f, max(flash(phase, 2.79f, .13f), flash(phase, 3.03f, .09f) * .5f))
         val illumination = max(first, second) * fade
         canvas.drawColor(Color.argb((55 * fade).toInt(), 9, 17, 33))
         canvas.drawColor(Color.argb((110 * illumination).toInt(), 202, 225, 255))
@@ -439,8 +453,8 @@ private class FogOverlay(context: Context, private val finish: () -> Unit) : Wea
         val now = SystemClock.uptimeMillis()
         if (started == 0L) started = now
         val elapsed = now - started
-        if (elapsed >= 4500) { finishAfterFrame(finish); return }
-        val fade = min(1f, min(elapsed / 700f, (4500 - elapsed) / 900f)).coerceAtLeast(0f)
+        if (elapsed >= EffectTiming.DURATION_MS) { finishAfterFrame(finish); return }
+        val fade = EffectTiming.fade(elapsed)
         fog.draw(canvas, width.toFloat(), height.toFloat(), elapsed / 1000f, fade)
         postInvalidateOnAnimation()
     }
@@ -455,8 +469,8 @@ private class SunOverlay(context: Context, private val finish: () -> Unit) : Wea
         val now = SystemClock.uptimeMillis()
         if (started == 0L) started = now
         val elapsed = now - started
-        if (elapsed >= 4500) { finishAfterFrame(finish); return }
-        val fade = min(1f, min(elapsed / 700f, (4500 - elapsed) / 900f)).coerceAtLeast(0f)
+        if (elapsed >= EffectTiming.DURATION_MS) { finishAfterFrame(finish); return }
+        val fade = EffectTiming.fade(elapsed)
         sun.draw(canvas, width.toFloat(), height.toFloat(), elapsed / 1000f, fade)
         postInvalidateOnAnimation()
     }

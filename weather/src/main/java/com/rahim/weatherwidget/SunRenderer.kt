@@ -30,10 +30,10 @@ internal class SunRenderer {
     }
     fun draw(canvas: Canvas, width: Float, height: Float, time: Float, fade: Float) {
         val opacity = fade.coerceIn(0f, 1f)
-        val progress = (time / 4.5f).coerceIn(0f, 1f)
+        val progress = (time / EffectTiming.DURATION_SECONDS).coerceIn(0f, 1f)
         // The source is just beyond the upper-left edge and slowly travels right.
         val x = width * (-.06f + .24f * progress)
-        val y = height * (.02f + .045f * progress)
+        val y = height * (.02f + .045f * progress + .005f * kotlin.math.sin(time * .28f))
         oval(canvas, x, y, width * .90f, height * .62f, glow, (150 * opacity).toInt())
         oval(canvas, x, y, width * .48f, height * .31f, bloom, (225 * opacity).toInt())
         // A broad soft streak runs across the scene without obscuring icons.
