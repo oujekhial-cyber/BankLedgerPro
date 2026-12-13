@@ -18,7 +18,8 @@ class MainActivity : Activity() {
     private val muted = Color.rgb(164, 186, 205)
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun shape(color: Int, radius: Int = 20) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); render() }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); AppDiagnostics.event(this, "settings_opened"); render() }
+    override fun onPause() { AppDiagnostics.event(this, "settings_paused"); super.onPause() }
     private fun text(value: String, size: Float, color: Int = ink, bold: Boolean = false) = TextView(this).apply {
         this.text = value; textSize = size; setTextColor(color); gravity = Gravity.RIGHT
         if (bold) setTypeface(null, Typeface.BOLD)
@@ -45,7 +46,9 @@ class MainActivity : Activity() {
             val weatherRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             items.forEach { item ->
                 weatherRow.addView(choice("${item.icon}\n${item.label}", item == weather) {
-                    Settings.prefs(this).edit().putString("weather", item.name).apply(); changed()
+                    Settings.prefs(this).edit().putString("weather", item.name).apply()
+                    AppDiagnostics.event(this, "weather_selected_${item.name}")
+                    changed()
                 }, LinearLayout.LayoutParams(0, dp(70), 1f).apply { marginEnd = dp(5) })
             }
             // Keep the same button width on the final, shorter row.
@@ -76,6 +79,8 @@ class MainActivity : Activity() {
             text = "گزارش عیب‌یابی و ذخیره فایل"; isAllCaps = false
             setOnClickListener { showDiagnostic() }
         }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(14) })
+        val appVersion = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        page.addView(text("نسخه برنامه: $appVersion", 12f, muted).apply { setPadding(0, dp(14), 0, 0) })
         page.addView(text("برای افزودن ویجت، روی فضای خالی صفحه اصلی نگه دارید و از بخش ویجت‌ها «هوا و زمان» را انتخاب کنید. اندازه را با نگه‌داشتن و کشیدن لبه‌ها تغییر دهید. تنظیمات برای همه ویجت‌ها مشترک است.", 13f, muted).apply { setPadding(0, dp(22), 0, 0); setLineSpacing(dp(4).toFloat(), 1f) })
     }
     private fun choice(label: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {

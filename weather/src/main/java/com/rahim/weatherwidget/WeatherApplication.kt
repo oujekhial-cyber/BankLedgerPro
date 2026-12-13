@@ -46,13 +46,17 @@ internal object AppDiagnostics {
                 "time=${it.timestamp} reason=${it.reason} status=${it.status} importance=${it.importance}"
             }.ifEmpty { "None available" }
         }.getOrDefault("Unavailable") else "Requires Android 11+"
-        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+        val packageInfo = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+        val version = packageInfo?.versionName
+        @Suppress("DEPRECATION")
+        val versionCode = packageInfo?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() }
         val events = runCatching { eventsFile(context).takeIf { it.isFile }?.readText() }.getOrNull() ?: "No recorded events"
         val crash = read(context) ?: "No Java/Kotlin crash recorded"
         return """Weather Widget diagnostics
 Device: ${Build.MANUFACTURER} ${Build.MODEL}
 Android SDK: ${Build.VERSION.SDK_INT}
 App version: $version
+App version code: $versionCode
 Weather: ${Settings.weather(context).name}
 Service component: $component
 Service enabled in settings: $enabled
