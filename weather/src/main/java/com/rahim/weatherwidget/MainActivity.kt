@@ -16,9 +16,11 @@ import java.time.LocalDate
 class MainActivity : Activity() {
     private val ink = Color.rgb(237, 246, 255)
     private val muted = Color.rgb(164, 186, 205)
+    private var serviceStatus: TextView? = null
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun shape(color: Int, radius: Int = 20) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); AppDiagnostics.event(this, "settings_opened"); render() }
+    override fun onResume() { super.onResume(); updateServiceStatus() }
     override fun onPause() { AppDiagnostics.event(this, "settings_paused"); super.onPause() }
     private fun text(value: String, size: Float, color: Int = ink, bold: Boolean = false) = TextView(this).apply {
         this.text = value; textSize = size; setTextColor(color); gravity = Gravity.RIGHT
@@ -40,6 +42,18 @@ class MainActivity : Activity() {
         preview.addView(text(Dates.jalali(LocalDate.now()), 16f).apply { setPadding(0, dp(20), 0, 0) })
         preview.addView(text(Dates.gregorian(LocalDate.now()), 13f, muted))
         page.addView(preview)
+        serviceStatus = text("", 13f, muted).apply { setPadding(0, dp(18), 0, dp(8)) }
+        page.addView(serviceStatus)
+        updateServiceStatus()
+        page.addView(Button(this).apply {
+            text = "تنظیمات دسترس‌پذیری"; isAllCaps = false
+            setOnClickListener {
+                try { startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(this@MainActivity, "تنظیمات دسترس‌پذیری پیدا نشد.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, dp(48)))
         page.addView(text("وضعیت آب‌وهوا", 18f, ink, true).apply { setPadding(0, dp(26), 0, dp(5)) })
         page.addView(text("برای آزمایش انیمیشن، یک حالت انتخاب کنید", 13f, muted).apply { setPadding(0, 0, 0, dp(10)) })
         Weather.entries.chunked(3).forEach { items ->
@@ -82,6 +96,13 @@ class MainActivity : Activity() {
         val appVersion = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
         page.addView(text("نسخه برنامه: $appVersion", 12f, muted).apply { setPadding(0, dp(14), 0, 0) })
         page.addView(text("برای افزودن ویجت، روی فضای خالی صفحه اصلی نگه دارید و از بخش ویجت‌ها «هوا و زمان» را انتخاب کنید. اندازه را با نگه‌داشتن و کشیدن لبه‌ها تغییر دهید. تنظیمات برای همه ویجت‌ها مشترک است.", 13f, muted).apply { setPadding(0, dp(22), 0, 0); setLineSpacing(dp(4).toFloat(), 1f) })
+    }
+    private fun updateServiceStatus() {
+        serviceStatus?.text = when {
+            RainAccessibilityService.instance != null -> "سرویس افکت: متصل"
+            AppDiagnostics.serviceEnabled(this) -> "سرویس افکت: فعال اما قطع‌شده؛ در تنظیمات یک‌بار خاموش و روشن کنید"
+            else -> "سرویس افکت: غیرفعال؛ از تنظیمات دسترس‌پذیری آن را فعال کنید"
+        }
     }
     private fun choice(label: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 13f; gravity = Gravity.CENTER; setTextColor(if (selected) Color.rgb(12, 36, 51) else ink)

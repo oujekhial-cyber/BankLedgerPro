@@ -20,7 +20,7 @@ class WeatherWidget : AppWidgetProvider() {
     }
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action in setOf(Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_LOCALE_CHANGED)) refreshAll(context)
+        if (intent.action in setOf(Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_LOCALE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED)) refreshAll(context)
     }
     companion object {
         fun refreshAll(context: Context) {
@@ -45,11 +45,13 @@ class WeatherWidget : AppWidgetProvider() {
             val format = if (Settings.clock24(context)) "HH:mm" else "h:mm a"
             views.setCharSequence(R.id.clock, "setFormat12Hour", format)
             views.setCharSequence(R.id.clock, "setFormat24Hour", format)
-            val intent = Intent(context, WeatherAnimationActivity::class.java).putExtra("weather", weather.name).putExtra("from_widget", true)
+            // Send the widget tap directly to our private receiver. Opening a transient
+            // Activity can make the launcher's active window disappear on some devices.
+            val intent = Intent(context, WidgetTapReceiver::class.java).setAction(WidgetTapReceiver.ACTION_PLAY)
             // RemoteViews adds the tapped view's screen bounds as fill-in data. An immutable
             // PendingIntent discards that data, preventing reliable widget-edge collisions.
             val mutability = if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
+            val pending = PendingIntent.getBroadcast(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
             views.setOnClickPendingIntent(R.id.widget_root, pending)
             manager.updateAppWidget(id, views)
         }
